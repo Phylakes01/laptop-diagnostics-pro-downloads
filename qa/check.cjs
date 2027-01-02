@@ -64,6 +64,15 @@ async function run() {
     log('Drives enumerated ' + observed.diskCount + ', with SMART evidence ' + observed.healthCount +
         ', battery detected ' + observed.battery + ', network adapters ' + observed.interfaces +
         '. Virtual devices cannot validate physical health.');
+    try {
+      const independent = JSON.parse(execFileSync('python3', [path.join(__dirname, 'inventory.py')], { stdio: ['ignore', 'pipe', 'ignore'] }));
+      check('Physical drive count matches diskutil', observed.diskCount === independent.drives);
+      check('Battery presence matches I/O Registry', observed.battery === independent.battery);
+      if (independent.status_available) check('Drive health available where diskutil reports SMART', observed.healthCount >= independent.status_available);
+      else log('No comparable SMART results from diskutil on this host.');
+    } catch {
+      check('Independent diskutil and I/O Registry cross-check', false);
+    }
     phase = 'Memory scan';
     const click = selector => page.locator(selector).click();
     await click('#full');

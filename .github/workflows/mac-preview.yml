@@ -49,7 +49,7 @@ jobs:
           test -L "$BUNDLE/Contents/Frameworks/Electron Framework.framework/Versions/Current"
           for file in "MacOS/Electron" "Resources/bin/smartctl" "Frameworks/Electron Framework.framework/Electron Framework"; do
             test -x "$BUNDLE/Contents/$file"
-            lipo -verify_arch "$(uname -m)" "$BUNDLE/Contents/$file"
+            test "$(lipo -archs "$BUNDLE/Contents/$file")" = "$(uname -m)"
           done
           echo "### $TARGET · $(sw_vers -productVersion) · $(uname -m)" >> "$GITHUB_STEP_SUMMARY"
           echo "Verified the release SHA-256, extraction and binary architecture." >> "$GITHUB_STEP_SUMMARY"
@@ -71,7 +71,7 @@ jobs:
           echo "CI downloads use curl. The runtime check does not simulate a quarantined browser download. No security settings or signatures are changed." >> "$GITHUB_STEP_SUMMARY"
       - name: Check that the bundled SMART reader runs
         run: |
-          "$BUNDLE/Contents/Resources/bin/smartctl" -V | head -n 1
+          "$BUNDLE/Contents/Resources/bin/smartctl" -V | sed -n '1p'
       - name: Start the original application and check its renderer
         if: steps.download.outcome == 'success' && !cancelled()
         run: python3 qa/launch.py
