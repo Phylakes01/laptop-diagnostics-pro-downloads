@@ -1,0 +1,83 @@
+name: Mac preview 1 verification
+on:
+  push:
+    branches: [qa/mac-preview-1]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.repository.private == false && github.repository == 'Phylakes01/laptop-diagnostics-pro-downloads'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      BUNDLE: Laptop Diagnostics Pro.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the published preview and verify file integrity
+        id: download
+        env:
+          TARGET: ${{ matrix.os }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          case "$TARGET" in
+            *-intel)
+              test "$(uname -m)" = x86_64
+              arch=x64
+              digest=d470237d02f3778cc513b08323bc9736b195506a9c2e90e721eea36162b9891f
+              ;;
+            *)
+              test "$(uname -m)" = arm64
+              arch=arm64
+              digest=2598c69947734ce0b0e64e709a71952c9b0166cbabdbe02d92ba032d27c1bfc8
+              ;;
+          esac
+          file="LaptopDiagnosticsPro-v1.2.0-preview.1-macOS-$arch.zip"
+          url="https://github.com/Phylakes01/laptop-diagnostics-pro-downloads/releases/download/v1.2.0-mac-preview.1/$file"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 160 "$url" -o "$file"
+          echo "$digest  $file" | shasum -a 256 -c -
+          ditto -x -k "$file" .
+          plutil -lint "$BUNDLE/Contents/Info.plist"
+          test -L "$BUNDLE/Contents/Frameworks/Electron Framework.framework/Versions/Current"
+          for file in "MacOS/Electron" "Resources/bin/smartctl" "Frameworks/Electron Framework.framework/Electron Framework"; do
+            test -x "$BUNDLE/Contents/$file"
+            lipo -verify_arch "$(uname -m)" "$BUNDLE/Contents/$file"
+          done
+          echo "### $TARGET · $(sw_vers -productVersion) · $(uname -m)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified the release SHA-256, extraction and binary architecture." >> "$GITHUB_STEP_SUMMARY"
+      - name: Review Apple signing and distribution policy separately from runtime
+        shell: bash
+        run: |
+          if codesign --verify --strict --deep --verbose=2 "$BUNDLE"; then
+            echo "Code signature verification passed." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Signature verification failed. This preview has no Apple Developer ID signature."
+            echo "**Signature verification failed.**" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if spctl --assess --verbose=4 --type execute "$BUNDLE"; then
+            echo "Gatekeeper assessment accepted on this runner." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Gatekeeper did not approve this app for distribution."
+            echo "**Gatekeeper did not approve this app.**" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "CI downloads use curl. The runtime check does not simulate a quarantined browser download. No security settings or signatures are changed." >> "$GITHUB_STEP_SUMMARY"
+      - name: Check that the bundled SMART reader runs
+        run: |
+          "$BUNDLE/Contents/Resources/bin/smartctl" -V | head -n 1
+      - name: Start the original application and check its renderer
+        if: !cancelled() && steps.download.outcome == 'success'
+        run: python3 qa/launch.py
+      - name: Install pinned UI test dependency
+        if: !cancelled() && steps.download.outcome == 'success'
+        run: npm ci --prefix qa --no-fund --ignore-scripts --no-audit
+      - name: Verify inventory, UI, memory test and local reports
+        if: !cancelled() && steps.download.outcome == 'success'
+        run: node qa/check.cjs
