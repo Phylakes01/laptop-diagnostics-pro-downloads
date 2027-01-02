@@ -73,11 +73,11 @@ jobs:
         run: |
           "$BUNDLE/Contents/Resources/bin/smartctl" -V | head -n 1
       - name: Start the original application and check its renderer
-        if: !cancelled() && steps.download.outcome == 'success'
+        if: steps.download.outcome == 'success' && !cancelled()
         run: python3 qa/launch.py
       - name: Install pinned UI test dependency
-        if: !cancelled() && steps.download.outcome == 'success'
+        if: steps.download.outcome == 'success' && !cancelled()
         run: npm ci --prefix qa --no-fund --ignore-scripts --no-audit
       - name: Verify inventory, UI, memory test and local reports
-        if: !cancelled() && steps.download.outcome == 'success'
+        if: steps.download.outcome == 'success' && !cancelled()
         run: node qa/check.cjs
