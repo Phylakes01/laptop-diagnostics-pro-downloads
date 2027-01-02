@@ -42,6 +42,7 @@ async function run() {
       platform: window.pro?.platform, arch: window.pro?.arch,
       isolated: typeof window.require === 'undefined',
       inventory: Object.keys(state.errors),
+      batteryError: !state.errors.Battery ? 'none' : /incomplete device data/i.test(String(state.errors.Battery)) ? 'empty or incomplete device data' : /could not read/i.test(String(state.errors.Battery)) ? 'command failed' : 'other',
       screen: !!state.screens?.length,
       model: !!state.sys?.machine?.Model,
       cpu: !!state.sys?.cpus?.length && state.live.cpu >= 0 && state.live.cpu <= 100,
@@ -66,8 +67,11 @@ async function run() {
         '. Virtual devices cannot validate physical health.');
     try {
       const independent = JSON.parse(execFileSync('python3', [path.join(__dirname, 'inventory.py')], { stdio: ['ignore', 'pipe', 'ignore'] }));
+      log('AppleSmartBattery result: ' + independent.registry + '. Control for an absent device: ' + independent.control +
+          '. pmset reports an internal battery: ' + independent.pmset + '. App battery error: ' + observed.batteryError + '.');
       check('Physical drive count matches diskutil', observed.diskCount === independent.drives);
-      check('Battery presence matches I/O Registry', observed.battery === independent.battery);
+      check('Battery presence matches I/O Registry and pmset', !observed.inventory.includes('Battery') &&
+            observed.battery === independent.battery && independent.battery === independent.pmset);
       if (independent.status_available) check('Drive health available where diskutil reports SMART', observed.healthCount >= independent.status_available);
       else log('No comparable SMART results from diskutil on this host.');
     } catch {
@@ -126,6 +130,12 @@ async function run() {
       }
       if (section === 'storage') {
         check('No unsupported disk write or elevation controls', await page.locator('[data-tab=tests], [data-act=elevate]').count() === 0);
+        check('Drive cards match inventory', await page.locator('[data-disk]').count() === observed.diskCount);
+      }
+      if (section === 'mouse') {
+        await page.locator('#mousePad').dblclick();
+        await page.locator('#mousePad').click({ button: 'right' });
+        check('Pointer simulation', await page.locator('#mouseTasks .seen').count() >= 2);
       }
     }
     log('PASS opened all 16 sections');
@@ -134,7 +144,8 @@ async function run() {
     await click('#reset');
     await click('#yes');
     await page.waitForFunction(() => state.ready && !scanBusy && !historyLog.length, null, { timeout: 80000 });
-    check('Reset and rescan', await page.evaluate(() => Object.keys(state.errors).length === 0));
+    log('PASS reset cleared the test log and completed a rescan');
+    check('Rescan has no device reader errors', await page.evaluate(() => Object.keys(state.errors).length === 0));
     check('No renderer exceptions or outgoing web requests observed', errors.length === 0);
   } finally {
     if (client) await client.close().catch(() => {});
